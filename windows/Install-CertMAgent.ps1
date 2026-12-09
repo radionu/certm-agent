@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$EnrollmentToken = '',
-    [string]$ApiBase = 'https://certm.pmr.vn/api/v2',
+    [string]$ApiBase = 'https://certm.arestos.net/api/v2',
     [ValidateLength(0, 100)][string]$DisplayName = '',
     [ValidateRange(5, 1440)][int]$IntervalMinutes = 360,
     [string]$VerifyConnectHost = '',

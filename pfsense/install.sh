@@ -7,8 +7,8 @@ AGENT_PATH="${AGENT_DIR}/CertM.HAProxy.Agent.php"
 COMMAND_PATH="${AGENT_DIR}/certm-haproxy"
 COMMAND_LINK='/usr/local/sbin/certm-haproxy'
 CONFIG_PATH="${AGENT_DIR}/config.json"
-SOURCE_URL='https://raw.githubusercontent.com/radionu/certm-agent/main/pfsense/CertM.HAProxy.Agent.php'
-COMMAND_URL='https://raw.githubusercontent.com/radionu/certm-agent/main/pfsense/certm-haproxy'
+SOURCE_URL='https://raw.githubusercontent.com/radionu/certm-agent/arestos/pfsense/CertM.HAProxy.Agent.php'
+COMMAND_URL='https://raw.githubusercontent.com/radionu/certm-agent/arestos/pfsense/certm-haproxy'
 PHP_BIN='/usr/local/bin/php'
 FETCH_BIN='/usr/bin/fetch'
 
@@ -41,9 +41,9 @@ chmod 700 "${COMMAND_LINK}"
 trap - EXIT HUP INT TERM
 
 if [ ! -f "${CONFIG_PATH}" ]; then
-    printf 'CertM API base [https://certm.pmr.vn/api/v2]: '
+    printf 'CertM API base [https://certm.arestos.net/api/v2]: '
     IFS= read -r api_base
-    api_base=${api_base:-https://certm.pmr.vn/api/v2}
+    api_base=${api_base:-https://certm.arestos.net/api/v2}
 
     printf 'pfSense display name [%s]: ' "$(hostname)"
     IFS= read -r display_name

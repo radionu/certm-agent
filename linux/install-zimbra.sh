@@ -23,7 +23,7 @@ else:
     token = getpass.getpass('Enter CertM operations bootstrap credential: ').strip()
     if not token:
         raise SystemExit('Credential cannot be empty')
-    config = {'config_version': 3, 'api_base': 'https://certm.pmr.vn/api/v2',
+    config = {'config_version': 3, 'api_base': 'https://certm.arestos.net/api/v2',
               'service': {'type': 'zimbra', 'systemd_unit': 'zimbra'},
               'display_name': os.environ.get('CERTM_ZIMBRA_DISPLAY_NAME') or 'Zimbra mail server',
               'machine_id_file': '/etc/machine-id',

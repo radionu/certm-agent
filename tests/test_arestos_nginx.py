@@ -6,6 +6,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -61,7 +62,20 @@ class OfflineRollbackTest(unittest.TestCase):
                 return subprocess.run(cmd + list(args), check=True, capture_output=True, text=True)
             def reload():
                 nginx("-t")
+                master = (root / "nginx.pid").read_text().strip()
+                def workers():
+                    result = subprocess.run(["ps", "-o", "pid=", "--ppid", master],
+                                            capture_output=True, text=True)
+                    return set(result.stdout.split())
+                previous = workers()
                 nginx("-s", "reload")
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline:
+                    current = workers()
+                    if current and current.isdisjoint(previous):
+                        return
+                    time.sleep(0.05)
+                self.fail("nginx worker generation did not finish reloading")
             nginx()
             stack.callback(nginx, "-s", "stop")
             settings = {"paths": {"backup_root": str(root / "backups"),

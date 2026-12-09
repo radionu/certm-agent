@@ -41,7 +41,7 @@ Ubuntu hoặc Debian:
 ```bash
 sudo apt-get update
 sudo apt-get install -y git
-sudo git clone https://github.com/radionu/certm-agent.git /opt/certm-agent-src
+sudo git clone --branch arestos https://github.com/radionu/certm-agent.git /opt/certm-agent-src
 cd /opt/certm-agent-src/linux
 sudo ./install.sh
 ```
@@ -50,7 +50,7 @@ RHEL, AlmaLinux hoặc Rocky Linux:
 
 ```bash
 sudo dnf install -y git
-sudo git clone https://github.com/radionu/certm-agent.git /opt/certm-agent-src
+sudo git clone --branch arestos https://github.com/radionu/certm-agent.git /opt/certm-agent-src
 cd /opt/certm-agent-src/linux
 sudo ./install.sh
 ```
@@ -78,21 +78,21 @@ chưa thay đổi chứng thư ngay.
 Dùng cách này khi máy chủ không có Git:
 
 1. Tải repository ZIP trên máy quản trị tin cậy:
-   `https://github.com/radionu/certm-agent/archive/refs/heads/main.zip`
+   `https://github.com/radionu/certm-agent/archive/refs/heads/arestos.zip`
 2. Copy file ZIP sang máy chủ và giải nén.
 3. Chạy installer trong thư mục `linux` vừa giải nén.
 
 Ví dụ:
 
 ```bash
-cd /tmp/certm-agent-main/linux
+cd /tmp/certm-agent-arestos/linux
 sudo ./install.sh --web-server nginx --display-name 'Web Server 01'
 ```
 
 Với Zimbra:
 
 ```bash
-cd /tmp/certm-agent-main
+cd /tmp/certm-agent-arestos
 sudo bash linux/install.sh --web-server zimbra --display-name 'Zimbra Mail 01'
 ```
 
@@ -166,7 +166,7 @@ Yêu cầu:
 Mở PowerShell bằng quyền Administrator và chạy:
 
 ```powershell
-$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $p="$env:TEMP\Install-CertM.ps1"; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/radionu/certm-agent/main/windows/Bootstrap-CertMAgent.ps1' -OutFile $p; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $p
+$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $p="$env:TEMP\Install-CertM.ps1"; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/radionu/certm-agent/arestos/windows/Bootstrap-CertMAgent.ps1' -OutFile $p; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $p
 ```
 
 Installer hỏi bootstrap credential bằng ô nhập ẩn, đăng ký máy chủ và tạo task
@@ -175,14 +175,14 @@ Installer hỏi bootstrap credential bằng ô nhập ẩn, đăng ký máy ch�
 Nếu muốn giữ automation ở trạng thái tắt cho đến khi kiểm tra thủ công xong:
 
 ```powershell
-$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $p="$env:TEMP\Install-CertM.ps1"; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/radionu/certm-agent/main/windows/Bootstrap-CertMAgent.ps1' -OutFile $p; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $p -Staged
+$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $p="$env:TEMP\Install-CertM.ps1"; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/radionu/certm-agent/arestos/windows/Bootstrap-CertMAgent.ps1' -OutFile $p; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $p -Staged
 ```
 
 ### Cài đặt thủ công
 
 Dùng cách này khi máy chủ không tải được từ GitHub:
 
-1. Tải `main.zip` trên máy quản trị tin cậy.
+1. Tải `arestos.zip` trên máy quản trị tin cậy.
 2. Copy bốn file trong thư mục `windows` vào `C:\Temp\CertM-Agent`:
    `CertM.Agent.ps1`, `CertM.Update.ps1`, `Install-CertMAgent.ps1` và
    `Uninstall-CertMAgent.ps1`.
@@ -267,7 +267,7 @@ Chạy trong pfSense root shell:
 
 ```sh
 fetch -qo /tmp/install-certm-pfsense.sh \
-  'https://raw.githubusercontent.com/radionu/certm-agent/main/pfsense/install.sh'
+  'https://raw.githubusercontent.com/radionu/certm-agent/arestos/pfsense/install.sh'
 /bin/sh -n /tmp/install-certm-pfsense.sh && \
   /bin/sh /tmp/install-certm-pfsense.sh
 ```
@@ -355,3 +355,26 @@ Gửi quản trị viên CertM các thông tin sau:
 
 Không gửi private key, bootstrap credential, client token, `config.json` hoặc cả
 gói chứng thư qua chat hay email.
+
+### Arestos Linux và khôi phục nginx tại máy
+
+Bản Arestos gửi tên miền, cổng, dấu vân tay chứng thư và trạng thái
+`path_reporting=agent_only`. Đường dẫn file và chi tiết lỗi được giữ trên máy.
+CertM vẫn nhận trạng thái triển khai. Trong trang chi tiết client, quản trị viên
+thấy nơi lưu đường dẫn cho từng binding.
+
+Sau một lần triển khai nginx thành công bằng bản này, chạy dưới quyền root:
+
+```bash
+/opt/certm-agent/certm-agent.py backup list
+/opt/certm-agent/certm-agent.py rollback --backup-id "$BACKUP_ID" --dry-run
+/opt/certm-agent/certm-agent.py rollback --backup-id "$BACKUP_ID"
+```
+
+Gán `BACKUP_ID` bằng nguyên ID ở cột đầu của danh sách. Lệnh chạy ngay trên
+client khi mất kết nối CertM. Xem tất cả hostname, cổng và file trong dry-run
+trước khi thực hiện. Agent lưu cấu hình nginx bị sửa, chứng thư và khóa cũ
+trong thư mục backup riêng của root (mặc định `/opt/certm-agent/bkup`).
+Agent từ chối ghi đè file đã thay đổi và kiểm tra chứng thư thực tế qua TLS sau
+reload. Bản sao tạo trước RC.34 cần kiểm tra thủ công. Sau rollback, kiểm tra
+lại phiên bản được gán trên CertM trước lần renew kế tiếp.

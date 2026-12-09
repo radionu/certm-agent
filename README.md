@@ -41,7 +41,7 @@ Ubuntu or Debian:
 ```bash
 sudo apt-get update
 sudo apt-get install -y git
-sudo git clone https://github.com/radionu/certm-agent.git /opt/certm-agent-src
+sudo git clone --branch arestos https://github.com/radionu/certm-agent.git /opt/certm-agent-src
 cd /opt/certm-agent-src/linux
 sudo ./install.sh
 ```
@@ -50,7 +50,7 @@ RHEL, AlmaLinux or Rocky Linux:
 
 ```bash
 sudo dnf install -y git
-sudo git clone https://github.com/radionu/certm-agent.git /opt/certm-agent-src
+sudo git clone --branch arestos https://github.com/radionu/certm-agent.git /opt/certm-agent-src
 cd /opt/certm-agent-src/linux
 sudo ./install.sh
 ```
@@ -78,21 +78,21 @@ does not immediately change a certificate.
 Use this method when Git is unavailable on the server:
 
 1. Download the repository ZIP on a trusted administrator computer:
-   `https://github.com/radionu/certm-agent/archive/refs/heads/main.zip`
+   `https://github.com/radionu/certm-agent/archive/refs/heads/arestos.zip`
 2. Copy the ZIP to the server and extract it.
 3. Run the same installer from the extracted `linux` directory.
 
 Example:
 
 ```bash
-cd /tmp/certm-agent-main/linux
+cd /tmp/certm-agent-arestos/linux
 sudo ./install.sh --web-server nginx --display-name 'Web Server 01'
 ```
 
 For Zimbra:
 
 ```bash
-cd /tmp/certm-agent-main
+cd /tmp/certm-agent-arestos
 sudo bash linux/install.sh --web-server zimbra --display-name 'Zimbra Mail 01'
 ```
 
@@ -166,7 +166,7 @@ Requirements:
 Open PowerShell as Administrator and run:
 
 ```powershell
-$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $p="$env:TEMP\Install-CertM.ps1"; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/radionu/certm-agent/main/windows/Bootstrap-CertMAgent.ps1' -OutFile $p; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $p
+$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $p="$env:TEMP\Install-CertM.ps1"; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/radionu/certm-agent/arestos/windows/Bootstrap-CertMAgent.ps1' -OutFile $p; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $p
 ```
 
 The installer asks for the bootstrap credential using a hidden prompt, enrolls
@@ -175,14 +175,14 @@ the server, and creates the `CertM IIS Agent` task for a six-hour schedule.
 To install with automation disabled until manual validation:
 
 ```powershell
-$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $p="$env:TEMP\Install-CertM.ps1"; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/radionu/certm-agent/main/windows/Bootstrap-CertMAgent.ps1' -OutFile $p; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $p -Staged
+$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $p="$env:TEMP\Install-CertM.ps1"; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/radionu/certm-agent/arestos/windows/Bootstrap-CertMAgent.ps1' -OutFile $p; powershell.exe -NoProfile -ExecutionPolicy Bypass -File $p -Staged
 ```
 
 ### Manual installation
 
 Use this method when the server cannot download from GitHub:
 
-1. Download `main.zip` on a trusted administrator computer.
+1. Download `arestos.zip` on a trusted administrator computer.
 2. Copy these files from the `windows` directory to
    `C:\Temp\CertM-Agent`:
    `CertM.Agent.ps1`, `CertM.Update.ps1`, `Install-CertMAgent.ps1`, and
@@ -268,7 +268,7 @@ Run from the pfSense root shell:
 
 ```sh
 fetch -qo /tmp/install-certm-pfsense.sh \
-  'https://raw.githubusercontent.com/radionu/certm-agent/main/pfsense/install.sh'
+  'https://raw.githubusercontent.com/radionu/certm-agent/arestos/pfsense/install.sh'
 /bin/sh -n /tmp/install-certm-pfsense.sh && \
   /bin/sh /tmp/install-certm-pfsense.sh
 ```
@@ -358,3 +358,24 @@ Send the CertM administrator:
 
 Do not send private keys, bootstrap credentials, client tokens, `config.json`, or
 complete certificate packages through chat or email.
+
+### Arestos Linux and offline nginx rollback
+
+Arestos inventory includes the domain, port, certificate fingerprints and
+`path_reporting=agent_only`. File paths and detailed failure messages stay
+on the client. A successful nginx deployment records its affected sites,
+configuration and original certificate/key material in the root-only backup
+directory (default `/opt/certm-agent/bkup`).
+
+Run as root and set `BACKUP_ID` to the complete ID from the first column:
+
+```bash
+/opt/certm-agent/certm-agent.py backup list
+/opt/certm-agent/certm-agent.py rollback --backup-id "$BACKUP_ID" --dry-run
+/opt/certm-agent/certm-agent.py rollback --backup-id "$BACKUP_ID"
+```
+
+Review all sites and paths in the preview. Restore checks for configuration
+and file drift and verifies the served certificates after reload. It works
+offline. Backups created before RC.34 require manual review. Review the
+server assignment before the next scheduled renewal.

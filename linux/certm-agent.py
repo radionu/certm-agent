@@ -49,7 +49,7 @@ from pathlib import Path
 from typing import List, Optional
 
 
-AGENT_VERSION = "1.0.0-rc.33"
+AGENT_VERSION = "1.0.0-rc.34"
 NOFILE_FLOOR = 4096
 LOG_TIMEZONE = timezone(timedelta(hours=7))
 DEFAULT_CONFIG_FILE = Path("/etc/certm/agent.json")
@@ -140,7 +140,7 @@ def format_domains(domains, limit=8):
     return rendered
 
 
-def atomic_write(path, data, default_mode=0o600):
+def atomic_write(path, data, default_mode=0o600, restore_attributes=None):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     mode = default_mode
@@ -151,6 +151,9 @@ def atomic_write(path, data, default_mode=0o600):
         owner = (existing.st_uid, existing.st_gid)
     except FileNotFoundError:
         pass
+    if restore_attributes is not None:
+        mode, uid, gid = restore_attributes
+        owner = (uid, gid)
     fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
     try:
         with os.fdopen(fd, "wb") as handle:
@@ -178,6 +181,8 @@ def load_config(path):
     CONFIG = json.loads(CONFIG_FILE.read_text())
     if int(CONFIG.get("config_version", 0)) != 3:
         raise RuntimeError("CertM Linux agent 1.0 requires config_version=3")
+    if CONFIG.get("inventory_path_reporting", "agent_only") not in ("agent_only", "reported"):
+        raise RuntimeError("inventory_path_reporting must be agent_only or reported")
     service_type()
     service_unit()
     api_base = str(CONFIG.get("api_base", "")).rstrip("/")
@@ -1235,7 +1240,7 @@ def create_backup(bindings):
     while target.exists():
         suffix += 1
         target = root / group_id(bindings) / f"{stamp}-{suffix}"
-    target.mkdir(parents=True, exist_ok=False)
+    target.mkdir(mode=0o700, parents=True, exist_ok=False)
     manifest = {
         "certificate_path": str(certificate),
         "key_path": str(key),
@@ -1386,6 +1391,9 @@ def report_deployment(
     served=None,
     message="",
 ):
+    if status == "FAILED" and CONFIG.get("inventory_path_reporting", "agent_only") == "agent_only":
+        log(message, logging.ERROR)
+        message = "Deployment failed. Review the local agent log for details."
     payload = {
         "deployment_id": deployment_id,
         "status": status,
@@ -1405,7 +1413,7 @@ def inventory_item(binding):
         served = normalize_fingerprint(served_fingerprint(binding))
     except Exception:
         pass
-    return {
+    item = {
         "site_name": binding["site_name"],
         "domain": binding["domain"],
         "port": int(binding["port"]),
@@ -1417,10 +1425,14 @@ def inventory_item(binding):
         "served_fingerprint_sha256": served or None,
         "not_before": info.get("not_before"),
         "not_after": info.get("not_after"),
-        "cert_path": binding["certificate_path"],
-        "key_path": binding["key_path"],
         "binding_id": binding["binding_id"],
     }
+    if CONFIG.get("inventory_path_reporting", "agent_only") == "agent_only":
+        item["path_reporting"] = "agent_only"
+    else:
+        item["cert_path"] = binding["certificate_path"]
+        item["key_path"] = binding["key_path"]
+    return item
 
 
 def push_inventory(bindings, token, machine_id):
@@ -1721,7 +1733,7 @@ def create_file_set_backup(bindings, paths):
     while target.exists():
         suffix += 1
         target = root / group_id(bindings) / f"{stamp}-config-split-{suffix}"
-    target.mkdir(parents=True, exist_ok=False)
+    target.mkdir(mode=0o700, parents=True, exist_ok=False)
     manifest = []
     for index, value in enumerate(sorted({str(Path(item)) for item in paths}), start=1):
         path = Path(value)
@@ -1731,6 +1743,8 @@ def create_file_set_backup(bindings, paths):
         }
         if path.exists():
             destination = target / f"{index:03d}-{path.name}"
+            info = path.stat()
+            record["attributes"] = [stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid]
             shutil.copy2(path, destination)
             record["backup"] = str(destination)
         manifest.append(record)
@@ -1744,7 +1758,7 @@ def restore_file_set(manifest):
         path = Path(record["path"])
         backup = record.get("backup")
         if backup:
-            atomic_write(path, Path(backup).read_bytes())
+            atomic_write(path, Path(backup).read_bytes(), restore_attributes=record.get("attributes"))
         else:
             try:
                 path.unlink()
@@ -1960,7 +1974,7 @@ def managed_target_is_current(target, dry_run=False):
     return True
 
 
-def deploy_split_group(bindings, desired_values, token, machine_id, dry_run=False):
+def deploy_split_group(bindings, desired_values, token, machine_id, dry_run=False, all_bindings=None):
     targets, untouched = split_plan(bindings, desired_values)
     targets = [
         target
@@ -2028,7 +2042,16 @@ def deploy_split_group(bindings, desired_values, token, machine_id, dry_run=Fals
             changed_paths.extend(
                 [paths["certificate_write_path"], paths["key_write_path"]]
             )
-        _, manifest = create_file_set_backup(bindings, changed_paths)
+        directory, manifest = create_file_set_backup(bindings, changed_paths)
+        if service_type() == "nginx":
+            # Include every hostname using a touched config or certificate.
+            affected = set(changed_paths)
+            original_bindings = [
+                b for b in (all_bindings or bindings)
+                if binding_uses_files(b, affected)
+            ]
+            endpoints = endpoint_snapshot(original_bindings)
+            originals = backup_original_pairs(directory, original_bindings, affected)
 
         local_changes_started = True
         for deployment in deployments:
@@ -2078,6 +2101,8 @@ def deploy_split_group(bindings, desired_values, token, machine_id, dry_run=Fals
                 "CERTIFICATE UPDATE SUCCESSFUL: "
                 f"{target['desired']['deployment_revision']} for {format_domains(domains)}"
             )
+        if service_type() == "nginx":
+            record_rollback(directory, manifest, endpoints, originals)
         return True
     except Exception as exc:
         failure = str(exc)
@@ -2220,6 +2245,7 @@ def renew(dry_run=False):
                     token,
                     machine_id,
                     dry_run,
+                    all_bindings=bindings,
                 )
             elif len(present) == len(group) and len(identities) == 1:
                 changed_now = deploy_group(group, present[0], token, machine_id, dry_run)
@@ -2624,10 +2650,183 @@ def zimbra_main(args):
     log('ZIMBRA CERTIFICATE UPDATE SUCCESSFUL')
 
 
+def backup_root():
+    return Path(CONFIG.get("paths", {}).get("backup_root", "/opt/certm-agent/bkup"))
+
+
+def file_revision(path):
+    path = Path(path)
+    if path.is_symlink() or path.resolve() != path:
+        raise RuntimeError(f"Path changed or contains a symlink: {path}")
+    if not path.exists():
+        return None
+    if not path.is_file():
+        raise RuntimeError(f"Expected a regular file: {path}")
+    info = path.stat()
+    return [hashlib.sha256(path.read_bytes()).hexdigest(), stat.S_IMODE(info.st_mode),
+            info.st_uid, info.st_gid]
+
+
+def binding_uses_files(binding, paths):
+    return any(
+        str(Path(binding[key]).resolve()) in paths
+        for key in ("config_file", "certificate_write_path", "key_write_path")
+        if binding.get(key)
+    )
+
+
+def endpoint_snapshot(bindings):
+    endpoints = []
+    for binding in bindings:
+        try:
+            fingerprint = normalize_fingerprint(served_fingerprint(binding))
+        except Exception:
+            fingerprint = None
+        endpoints.append({
+            "domain": binding["domain"], "port": binding["port"],
+            "listen_host": verification_host(binding),
+            "certificate_path": binding["certificate_path"],
+            "config_file": binding.get("config_file", ""),
+            "fingerprint": fingerprint,
+        })
+    return endpoints
+
+
+def backup_original_pairs(directory, bindings, touched):
+    originals = {}
+    for binding in bindings:
+        for key in ("certificate_path", "key_path"):
+            reference = binding[key]
+            if reference in originals:
+                continue
+            target = Path(reference).resolve(strict=True)
+            if str(target) in touched:
+                continue
+            destination = directory / f"original-{len(originals):03d}.pem"
+            shutil.copy2(target, destination)
+            originals[reference] = {
+                "path": str(target), "backup": str(destination),
+                "revision": file_revision(target), "copy_revision": file_revision(destination),
+            }
+    return originals
+
+
+def record_rollback(directory, manifest, endpoints, originals):
+    files = []
+    for record in manifest:
+        backup = record["backup"]
+        files.append({
+            **record, "previous": file_revision(backup) if backup else None,
+            "deployed": file_revision(record["path"]),
+        })
+    plan = {"files": files, "endpoints": endpoints, "originals": originals}
+    atomic_write(directory / "rollback.json", json.dumps(plan, indent=2) + "\n")
+
+
+def rollback_command(args):
+    if service_type() != "nginx":
+        raise RuntimeError("Manual rollback is supported for nginx only")
+    root = backup_root().resolve()
+    if args.command == "backup":
+        for manifest in sorted(root.glob("*/*/manifest.json"), reverse=True):
+            directory = manifest.parent
+            plan_path = directory / "rollback.json"
+            if plan_path.exists():
+                plan = json.loads(plan_path.read_text())
+                names = ", ".join(entry["domain"] for entry in plan["endpoints"])
+                print(f"{directory.relative_to(root)}  {names}")
+            else:
+                print(f"{directory.relative_to(root)}  (no verified deployment record)")
+        return
+
+    directory = (root / args.backup_id).resolve()
+    if directory.parent.parent != root or str(directory.relative_to(root)) != args.backup_id:
+        raise RuntimeError("Choose an ID from backup list")
+    if not (directory / "rollback.json").is_file():
+        raise RuntimeError("This backup has no verified deployment record")
+    plan = json.loads((directory / "rollback.json").read_text())
+    endpoints = plan["endpoints"]
+    files = plan["files"]
+    if not files or not endpoints:
+        raise RuntimeError("Incomplete rollback record")
+    for endpoint in endpoints:
+        print(f"{endpoint['domain']}:{endpoint['port']}  nginx: {endpoint['config_file']}")
+        if not endpoint["fingerprint"]:
+            raise RuntimeError("Previous served fingerprint unavailable; manual verification required")
+    for record in files:
+        dest = Path(record["path"])
+        backup = record["backup"]
+        print(f"{'Restore' if backup else 'Remove'} {dest}")
+        if file_revision(dest) != record["deployed"]:
+            raise RuntimeError(f"File changed since deployment: {dest}. Review it before rollback")
+        if backup:
+            src = Path(backup)
+            if src.parent != directory or file_revision(src) != record["previous"]:
+                raise RuntimeError(f"Backup file missing or changed: {src}")
+
+    missing = {}
+    for reference, original in plan["originals"].items():
+        target = Path(original["path"])
+        copy = Path(original["backup"])
+        if Path(reference).resolve() != target:
+            raise RuntimeError(f"Original certificate or key now points elsewhere: {reference}")
+        if copy.parent != directory or file_revision(copy) != original["copy_revision"]:
+            raise RuntimeError(f"Original certificate or key backup changed: {copy}")
+        current_revision = file_revision(target)
+        if current_revision is None:
+            print(f"Restore missing original {target}")
+            missing[target] = original
+        elif current_revision != original["revision"]:
+            raise RuntimeError(f"Original certificate or key changed: {reference}")
+
+    # Verify that this group's hostname mapping still exists in nginx.
+    current = discover_bindings()
+    affected = {entry["path"] for entry in files}
+    affected_now = {
+        (b["domain"], b["port"]) for b in current
+        if binding_uses_files(b, affected)
+    }
+    expected = {(e["domain"], e["port"]) for e in endpoints}
+    if affected_now != expected:
+        raise RuntimeError("Bindings sharing these files have changed; review the current nginx configuration")
+    before = endpoint_snapshot([b for b in current if (b["domain"], b["port"]) in expected])
+    if any(not endpoint["fingerprint"] for endpoint in before):
+        raise RuntimeError("Unable to verify the current HTTPS endpoints before rollback")
+    if args.dry_run:
+        print("DRY RUN: rollback checks passed")
+        return
+    recovery_dir, recovery = create_file_set_backup(
+        [b for b in current if (b["domain"], b["port"]) in expected], sorted(affected | {str(path) for path in missing})
+    )
+    log(f"Rollback recovery files: {recovery_dir}")
+    try:
+        for target, original in missing.items():
+            _, mode, uid, gid = original["revision"]
+            atomic_write(target, Path(original["backup"]).read_bytes(), restore_attributes=(mode, uid, gid))
+        if missing:
+            restore_selinux_context(missing)
+        restore_file_set(files)
+        webserver_test_reload()
+        for endpoint in endpoints:
+            verify_served(endpoint, endpoint["fingerprint"])
+    except Exception as exc:
+        restore_file_set(recovery)
+        webserver_test_reload()
+        for endpoint in before:
+            verify_served(endpoint, endpoint["fingerprint"])
+        raise RuntimeError(f"Rollback failed; previous live state restored: {exc}") from exc
+    log("Rollback completed. Review the desired assignment before the next scheduled renew.")
+
+
 def parse_args():
     parser = argparse.ArgumentParser(description="CertM API v2 Linux web-server agent")
     parser.add_argument("--config", default=str(DEFAULT_CONFIG_FILE))
     subcommands = parser.add_subparsers(dest="command", required=True)
+    backup = subcommands.add_parser("backup")
+    backup.add_argument("action", choices=["list"])
+    rollback = subcommands.add_parser("rollback")
+    rollback.add_argument("--backup-id", required=True)
+    rollback.add_argument("--dry-run", action="store_true")
     preflight_parser = subcommands.add_parser("preflight")
     preflight_parser.add_argument("--enroll", action="store_true")
     subcommands.add_parser("discover")
@@ -2649,9 +2848,14 @@ def main():
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            if args.command == "rollback":
+                raise RuntimeError("Another CertM agent process is running; retry rollback when it finishes")
             warn("Another CertM agent process is already running; this run was skipped")
             return
         log(f"Starting certm-agent command={args.command} version={AGENT_VERSION}")
+        if args.command in ("backup", "rollback"):
+            rollback_command(args)
+            return
         if service_type() == "zimbra":
             zimbra_main(args)
             return
